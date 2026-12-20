@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sondeo - Radar de Habitación</title>
+    <style>
+        body {
+            background-color: #0b0f14;
+            color: #d7f3e3;
+            font-family: monospace;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            margin: 0;
+            padding: 16px;
+        }
+        h2 { margin: 8px 0; color: #39ff88; }
+        canvas {
+            background-color: #05080b;
+            border: 1px solid #1f3b2c;
+            border-radius: 50%;
+            max-width: 100%;
+        }
+        .panel {
+            margin-top: 16px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            width: 100%;
+            max-width: 340px;
+        }
+        .row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+        }
+        button {
+            background-color: #163324;
+            color: #39ff88;
+            border: 1px solid #39ff88;
+            padding: 12px;
+            font-family: monospace;
+            font-size: 15px;
+            font-weight: bold;
+            cursor: pointer;
+            border-radius: 6px;
+            flex: 1;
+        }
+        button:active { background-color: #39ff88; color: #05080b; }
+        button.danger { border-color: #ff5c5c; color: #ff5c5c; background: #2b1212; }
+        #info { font-size: 13px; color: #8ab89f; text-align: center; }
+    </style>
+</head>
+<body>
+
+    <h2>SONDEO // RADAR 2D</h2>
+    <canvas id="radar" width="340" height="340"></canvas>
+
+    <div class="panel">
+        <div id="info">Ángulo: <span id="lbl-angulo">0</span>° | Puntos: <span id="lbl-total">0</span></div>
+
+        <div class="row">
+            <label for="angulo-manual">Ángulo:</label>
+            <input type="range" id="angulo-manual" min="0" max="359" value="0" style="flex:1;">
+        </div>
+
+        <div class="row">
+            <button id="btn-escanear">ESCANEAR</button>
+            <button id="btn-limpiar" class="danger">LIMPIAR</button>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById("radar");
+        const ctx = canvas.getContext("2d");
+        const lblAngulo = document.getElementById("lbl-angulo");
+        const lblTotal = document.getElementById("lbl-total");
+        const slider = document.getElementById("angulo-manual");
+
+        const cx = canvas.width / 2;
+        const cy = canvas.height / 2;
+        const maxDist = 4.0; // metros máximos que muestra el radar
+        const scale = (canvas.width / 2 - 15) / maxDist;
+
+        let anguloActual = 0;
+        let puntos = [];
+
+        // Actualiza ángulo si se mueve el slider (útil en laptop)
+        slider.addEventListener("input", () => {
+            anguloActual = Number(slider.value);
+            lblAngulo.textContent = anguloActual;
+            dibujarRadar();
+        });
+
+        // Intenta leer giroscopio/brújula en el celular
+        window.addEventListener("deviceorientation", (e) => {
+            if (e.alpha !== null) {
+                anguloActual = Math.round(e.alpha);
+                slider.value = anguloActual;
+                lblAngulo.textContent = anguloActual;
+                dibujarRadar();
+            }
+        });
+
+        function dibujarRadar() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Anillos de distancia (1m, 2m, 3m, 4m)
+            ctx.strokeStyle = "#183324";
+            ctx.lineWidth = 1;
+            for (let m = 1; m <= maxDist; m++) {
+                ctx.beginPath();
+                ctx.arc(cx, cy, m * scale, 0, Math.PI * 2);
+                ctx.stroke();
+            }
+
+            // Ejes cruzados
+            ctx.beginPath();
+            ctx.moveTo(0, cy); ctx.lineTo(canvas.width, cy);
+            ctx.moveTo(cx, 0); ctx.lineTo(cx, canvas.height);
+            ctx.stroke();
+
+            // Línea de dirección actual
+            const rad = anguloActual * Math.PI / 180;
+            ctx.strokeStyle = "rgba(57, 255, 136, 0.4)";
+            ctx.beginPath();
+            ctx.moveTo(cx, cy);
+            ctx.lineTo(cx + Math.cos(rad) * (maxDist * scale), cy + Math.sin(rad) * (maxDist * scale));
+            ctx.stroke();
+
+            // Puntos escaneados
+            ctx.fillStyle = "#39ff88";
+            for (const p of puntos) {
+                const px = cx + p.x * scale;
+                const py = cy + p.y * scale;
+                ctx.beginPath();
+                ctx.arc(px, py, 4, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            // Centro (tú / el teléfono)
+            ctx.fillStyle = "#ffffff";
+            ctx.beginPath();
+            ctx.arc(cx, cy, 4, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        async function cargarMapa() {
+            const res = await fetch("/mapa");
+            puntos = await res.json();
+            lblTotal.textContent = puntos.length;
+            dibujarRadar();
+        }
+
+        document.getElementById("btn-escanear").addEventListener("click", async () => {
+            const res = await fetch("/escanear", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ angulo: anguloActual })
+            });
+            const data = await res.json();
+            if (data.ok) {
+                await cargarMapa();
+            }
+        });
+
+        document.getElementById("btn-limpiar").addEventListener("click", async () => {
+            await fetch("/limpiar", { method: "POST" });
+            await cargarMapa();
+        });
+
+        // Carga inicial y refresco cada 1s para ver en la laptop lo que escaneas desde el cel
+        cargarMapa();
+        setInterval(cargarMapa, 1000);
+    </script>
+</body>
+</html>
