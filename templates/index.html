@@ -1,179 +1,280 @@
 <!DOCTYPE html>
 <html lang="es">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Sondeo - Radar de Habitación</title>
-    <style>
-        body {
-            background-color: #0b0f14;
-            color: #d7f3e3;
-            font-family: monospace;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            margin: 0;
-            padding: 16px;
-        }
-        h2 { margin: 8px 0; color: #39ff88; }
-        canvas {
-            background-color: #05080b;
-            border: 1px solid #1f3b2c;
-            border-radius: 50%;
-            max-width: 100%;
-        }
-        .panel {
-            margin-top: 16px;
-            display: flex;
-            flex-direction: column;
-            gap: 10px;
-            width: 100%;
-            max-width: 340px;
-        }
-        .row {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            gap: 8px;
-        }
-        button {
-            background-color: #163324;
-            color: #39ff88;
-            border: 1px solid #39ff88;
-            padding: 12px;
-            font-family: monospace;
-            font-size: 15px;
-            font-weight: bold;
-            cursor: pointer;
-            border-radius: 6px;
-            flex: 1;
-        }
-        button:active { background-color: #39ff88; color: #05080b; }
-        button.danger { border-color: #ff5c5c; color: #ff5c5c; background: #2b1212; }
-        #info { font-size: 13px; color: #8ab89f; text-align: center; }
-    </style>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sondeo - Radar Acústico</title>
+  <style>
+    body {
+      background-color: #0b0f14;
+      color: #e2e8f0;
+      font-family: system-ui, -apple-system, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 16px;
+      margin: 0;
+    }
+    h1 {
+      font-size: 1.4rem;
+      margin: 8px 0;
+      color: #22c55e;
+      letter-spacing: 1px;
+    }
+    canvas {
+      background-color: #06090c;
+      border: 1px solid #1e293b;
+      border-radius: 50%;
+      width: 100%;
+      max-width: 340px;
+      aspect-ratio: 1 / 1;
+      margin: 12px 0;
+    }
+    .controls {
+      width: 100%;
+      max-width: 340px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .slider-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.95rem;
+    }
+    input[type="range"] {
+      width: 100%;
+      accent-color: #22c55e;
+    }
+    button {
+      background-color: #22c55e;
+      color: #052e16;
+      border: none;
+      padding: 14px;
+      border-radius: 10px;
+      font-size: 1rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    button.secondary {
+      background-color: #1e293b;
+      color: #cbd5e1;
+      font-weight: 600;
+      padding: 10px;
+    }
+    .status {
+      text-align: center;
+      font-size: 0.9rem;
+      color: #94a3b8;
+      min-height: 20px;
+    }
+  </style>
 </head>
 <body>
+  <h1>SONDEO</h1>
+  <canvas id="radar" width="360" height="360"></canvas>
 
-    <h2>SONDEO // RADAR 2D</h2>
-    <canvas id="radar" width="340" height="340"></canvas>
-
-    <div class="panel">
-        <div id="info">Ángulo: <span id="lbl-angulo">0</span>° | Puntos: <span id="lbl-total">0</span></div>
-
-        <div class="row">
-            <label for="angulo-manual">Ángulo:</label>
-            <input type="range" id="angulo-manual" min="0" max="359" value="0" style="flex:1;">
-        </div>
-
-        <div class="row">
-            <button id="btn-escanear">ESCANEAR</button>
-            <button id="btn-limpiar" class="danger">LIMPIAR</button>
-        </div>
+  <div class="controls">
+    <div class="slider-row">
+      <label for="angleSlider">Ángulo:</label>
+      <span id="angleVal">0°</span>
     </div>
+    <input type="range" id="angleSlider" min="0" max="360" value="0" />
 
-    <script>
-        const canvas = document.getElementById("radar");
-        const ctx = canvas.getContext("2d");
-        const lblAngulo = document.getElementById("lbl-angulo");
-        const lblTotal = document.getElementById("lbl-total");
-        const slider = document.getElementById("angulo-manual");
+    <button id="pingBtn">Emitir Ping</button>
+    <button id="clearBtn" class="secondary">Limpiar Radar</button>
+    <div class="status" id="status">Listo para escanear. Sube el volumen.</div>
+  </div>
 
-        const cx = canvas.width / 2;
-        const cy = canvas.height / 2;
-        const maxDist = 4.0; // metros máximos que muestra el radar
-        const scale = (canvas.width / 2 - 15) / maxDist;
+  <script>
+    const canvas = document.getElementById("radar");
+    const ctx = canvas.getContext("2d");
+    const angleSlider = document.getElementById("angleSlider");
+    const angleVal = document.getElementById("angleVal");
+    const pingBtn = document.getElementById("pingBtn");
+    const clearBtn = document.getElementById("clearBtn");
+    const statusEl = document.getElementById("status");
 
-        let anguloActual = 0;
-        let puntos = [];
+    const MAX_RANGE = 4.5; // metros (coincide con server.py)
+    let points = [];
+    let audioCtx = null;
+    let micStream = null;
 
-        // Actualiza ángulo si se mueve el slider (útil en laptop)
-        slider.addEventListener("input", () => {
-            anguloActual = Number(slider.value);
-            lblAngulo.textContent = anguloActual;
-            dibujarRadar();
+    function drawRadar() {
+      const w = canvas.width;
+      const h = canvas.height;
+      const cx = w / 2;
+      const cy = h / 2;
+      const maxR = cx - 10;
+
+      ctx.clearRect(0, 0, w, h);
+
+      // Círculos de distancia (1m, 2m, 3m, 4m)
+      ctx.strokeStyle = "#14532d";
+      ctx.lineWidth = 1;
+      for (let m = 1; m <= 4; m++) {
+        const r = (m / MAX_RANGE) * maxR;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.fillStyle = "#166534";
+        ctx.font = "11px monospace";
+        ctx.fillText(m + "m", cx + 4, cy - r + 12);
+      }
+
+      // Ejes cruzados
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - maxR);
+      ctx.lineTo(cx, cy + maxR);
+      ctx.moveTo(cx - maxR, cy);
+      ctx.lineTo(cx + maxR, cy);
+      ctx.stroke();
+
+      // Línea del ángulo actual
+      const angleDeg = parseFloat(angleSlider.value);
+      const angleRad = ((angleDeg - 90) * Math.PI) / 180;
+      ctx.strokeStyle = "rgba(34, 197, 94, 0.6)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + Math.cos(angleRad) * maxR, cy + Math.sin(angleRad) * maxR);
+      ctx.stroke();
+
+      // Puntos detectados
+      for (const p of points) {
+        const r = Math.min(p.distance / MAX_RANGE, 1) * maxR;
+        const rad = ((p.angle - 90) * Math.PI) / 180;
+        const x = cx + Math.cos(rad) * r;
+        const y = cy + Math.sin(rad) * r;
+
+        // Verde brillante si confianza > 3.0, ámbar si es baja
+        ctx.fillStyle = p.confidence > 3.0 ? "#4ade80" : "#facc15";
+        ctx.beginPath();
+        ctx.arc(x, y, p.confidence > 3.0 ? 5 : 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Centro (tu teléfono)
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.arc(cx, cy, 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    angleSlider.addEventListener("input", () => {
+      angleVal.textContent = angleSlider.value + "°";
+      drawRadar();
+    });
+
+    clearBtn.addEventListener("click", () => {
+      points = [];
+      drawRadar();
+      statusEl.textContent = "Radar limpio.";
+    });
+
+    function createChirpBuffer(ctx, duration = 0.015, f0 = 10000, f1 = 18000) {
+      const sr = ctx.sampleRate;
+      const length = Math.floor(sr * duration);
+      const buffer = ctx.createBuffer(1, length, sr);
+      const data = buffer.getChannelData(0);
+      const k = (f1 - f0) / duration;
+
+      for (let i = 0; i < length; i++) {
+        const t = i / sr;
+        const phase = 2 * Math.PI * (f0 * t + 0.5 * k * t * t);
+        // Ventana Hann igual que en server.py
+        const hann = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (length - 1)));
+        data[i] = Math.sin(phase) * hann * 0.9;
+      }
+      return buffer;
+    }
+
+    async function emitAndRecord() {
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      }
+      if (audioCtx.state === "suspended") {
+        await audioCtx.resume();
+      }
+      if (!micStream) {
+        micStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false
+          }
         });
+      }
 
-        // Intenta leer giroscopio/brújula en el celular
-        window.addEventListener("deviceorientation", (e) => {
-            if (e.alpha !== null) {
-                anguloActual = Math.round(e.alpha);
-                slider.value = anguloActual;
-                lblAngulo.textContent = anguloActual;
-                dibujarRadar();
-            }
+      const sr = audioCtx.sampleRate;
+      const source = audioCtx.createMediaStreamSource(micStream);
+      const processor = audioCtx.createScriptProcessor(4096, 1, 1);
+
+      const recorded = [];
+      const targetSamples = Math.floor(sr * 0.12); // ~120 ms de grabación
+
+      return new Promise((resolve) => {
+        processor.onaudioprocess = (e) => {
+          const input = e.inputBuffer.getChannelData(0);
+          for (let i = 0; i < input.length; i++) {
+            recorded.push(input[i]);
+          }
+          if (recorded.length >= targetSamples) {
+            processor.disconnect();
+            source.disconnect();
+            resolve({ samples: recorded, sampleRate: sr });
+          }
+        };
+
+        source.connect(processor);
+        processor.connect(audioCtx.destination);
+
+        // Emitimos el chirp justo después de abrir la captura
+        const chirpBuffer = createChirpBuffer(audioCtx);
+        const chirpNode = audioCtx.createBufferSource();
+        chirpNode.buffer = chirpBuffer;
+        chirpNode.connect(audioCtx.destination);
+        setTimeout(() => chirpNode.start(), 10);
+      });
+    }
+
+    pingBtn.addEventListener("click", async () => {
+      pingBtn.disabled = true;
+      statusEl.textContent = "Emitiendo ping...";
+      try {
+        const { samples, sampleRate } = await emitAndRecord();
+        const angle = parseFloat(angleSlider.value);
+
+        statusEl.textContent = "Calculando eco...";
+        const res = await fetch("/ping", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ samples, sampleRate, angle })
         });
+        const data = await res.json();
 
-        function dibujarRadar() {
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-            // Anillos de distancia (1m, 2m, 3m, 4m)
-            ctx.strokeStyle = "#183324";
-            ctx.lineWidth = 1;
-            for (let m = 1; m <= maxDist; m++) {
-                ctx.beginPath();
-                ctx.arc(cx, cy, m * scale, 0, Math.PI * 2);
-                ctx.stroke();
-            }
-
-            // Ejes cruzados
-            ctx.beginPath();
-            ctx.moveTo(0, cy); ctx.lineTo(canvas.width, cy);
-            ctx.moveTo(cx, 0); ctx.lineTo(cx, canvas.height);
-            ctx.stroke();
-
-            // Línea de dirección actual
-            const rad = anguloActual * Math.PI / 180;
-            ctx.strokeStyle = "rgba(57, 255, 136, 0.4)";
-            ctx.beginPath();
-            ctx.moveTo(cx, cy);
-            ctx.lineTo(cx + Math.cos(rad) * (maxDist * scale), cy + Math.sin(rad) * (maxDist * scale));
-            ctx.stroke();
-
-            // Puntos escaneados
-            ctx.fillStyle = "#39ff88";
-            for (const p of puntos) {
-                const px = cx + p.x * scale;
-                const py = cy + p.y * scale;
-                ctx.beginPath();
-                ctx.arc(px, py, 4, 0, Math.PI * 2);
-                ctx.fill();
-            }
-
-            // Centro (tú / el teléfono)
-            ctx.fillStyle = "#ffffff";
-            ctx.beginPath();
-            ctx.arc(cx, cy, 4, 0, Math.PI * 2);
-            ctx.fill();
+        if (data.distance !== null && data.distance !== undefined) {
+          points.push(data);
+          drawRadar();
+          statusEl.textContent = `Eco: ${data.distance} m | Confianza: ${data.confidence}`;
+        } else {
+          statusEl.textContent = data.error || "No se detectó eco claro.";
         }
+      } catch (err) {
+        statusEl.textContent = "Error: permite el micrófono e intenta de nuevo.";
+        console.error(err);
+      } finally {
+        pingBtn.disabled = false;
+      }
+    });
 
-        async function cargarMapa() {
-            const res = await fetch("/mapa");
-            puntos = await res.json();
-            lblTotal.textContent = puntos.length;
-            dibujarRadar();
-        }
-
-        document.getElementById("btn-escanear").addEventListener("click", async () => {
-            const res = await fetch("/escanear", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ angulo: anguloActual })
-            });
-            const data = await res.json();
-            if (data.ok) {
-                await cargarMapa();
-            }
-        });
-
-        document.getElementById("btn-limpiar").addEventListener("click", async () => {
-            await fetch("/limpiar", { method: "POST" });
-            await cargarMapa();
-        });
-
-        // Carga inicial y refresco cada 1s para ver en la laptop lo que escaneas desde el cel
-        cargarMapa();
-        setInterval(cargarMapa, 1000);
-    </script>
+    drawRadar();
+  </script>
 </body>
 </html>
